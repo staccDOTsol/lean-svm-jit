@@ -278,6 +278,8 @@ impl SvmEngine {
         let mut ctx = JitContext::default();
         ctx.cu_remaining = *cu_remaining;
         ctx.regs[1] = MM_INPUT_START;
+        // SIMD-0321: pass instruction data pointer in r2 (required by Anchor v2 / pinocchio)
+        ctx.regs[2] = MM_INPUT_START + ser.ix_data_offset as u64;
         // Initial frame pointer `r10`: top of first frame (`MM_STACK_START + STACK_FRAME_SIZE`)
         ctx.regs[10] = if jit_prog.verified.version.manual_stack_frame_bump() {
             MM_STACK_START + stack_bytes as u64

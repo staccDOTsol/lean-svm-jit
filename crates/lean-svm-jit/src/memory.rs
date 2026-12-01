@@ -68,6 +68,8 @@ pub struct SerializedAccountMeta {
 pub struct SerializedInput {
     pub buffer: Vec<u8>,
     pub metas: Vec<SerializedAccountMeta>,
+    /// Byte offset inside `buffer` where `ix_data` starts (for SIMD-0321 `r2` register).
+    pub ix_data_offset: usize,
 }
 
 #[inline]
@@ -181,11 +183,16 @@ pub fn serialize_parameters_into(
 
     // Instruction data length (u64 LE) + bytes
     buf.extend_from_slice(&(ix_data.len() as u64).to_le_bytes());
+    let ix_data_offset = buf.len();
     buf.extend_from_slice(ix_data);
     // Program ID (32 bytes)
     buf.extend_from_slice(program_id);
 
-    SerializedInput { buffer: buf, metas }
+    SerializedInput {
+        buffer: buf,
+        metas,
+        ix_data_offset,
+    }
 }
 
 /// Deserialize account mutations back from the BPF input buffer with **atomic** two-pass

@@ -174,6 +174,51 @@ fn exec_system_program(accounts: &mut [InvokeAccount], data: &[u8]) -> Result<()
             accounts[0].account.data = vec![0u8; space];
             Ok(())
         }
+        // 13: CreateAccountAllowPrefund { lamports: u64, space: u64, owner: [u8; 32] }
+        // Accounts: [0] = new account (`to`, writable+signer), [1] = optional funder (`from`, writable+signer if lamports > 0)
+        13 => {
+            if data.len() < 52 || accounts.is_empty() {
+                return Err(2);
+            }
+            let lamports = u64::from_le_bytes(data[4..12].try_into().unwrap());
+            let space = u64::from_le_bytes(data[12..20].try_into().unwrap()) as usize;
+            let mut owner = [0u8; 32];
+            owner.copy_from_slice(&data[20..52]);
+            if !accounts[0].is_signer {
+                return Err(8); // MissingRequiredSignature
+            }
+            if !accounts[0].is_writable {
+                return Err(5); // Readonly
+            }
+            if !accounts[0].account.data.is_empty() || accounts[0].account.owner != SYSTEM_PROGRAM_ID {
+                return Err(1); // AccountAlreadyInUse
+            }
+            if lamports > 0 {
+                if accounts.len() < 2 {
+                    return Err(2);
+                }
+                if !accounts[1].is_signer {
+                    return Err(8);
+                }
+                if !accounts[1].is_writable {
+                    return Err(5);
+                }
+                if !accounts[1].account.data.is_empty() || accounts[1].account.lamports < lamports {
+                    return Err(1);
+                }
+                if accounts[1].key != accounts[0].key {
+                    accounts[1].account.lamports -= lamports;
+                    accounts[0].account.lamports = accounts[0]
+                        .account
+                        .lamports
+                        .checked_add(lamports)
+                        .ok_or(1u64)?;
+                }
+            }
+            accounts[0].account.data = vec![0u8; space];
+            accounts[0].account.owner = owner;
+            Ok(())
+        }
         _ => Err(2),
     }
 }

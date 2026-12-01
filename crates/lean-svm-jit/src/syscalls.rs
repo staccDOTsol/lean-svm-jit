@@ -142,6 +142,7 @@ pub struct SyscallHashes {
     pub sol_get_processed_sibling_ix: u32,
     pub sol_create_pda: u32,
     pub sol_try_find_pda: u32,
+    pub sol_curve_validate_point: u32,
     pub sol_set_return_data: u32,
     pub sol_get_return_data: u32,
     pub sol_get_stack_height: u32,
@@ -176,6 +177,7 @@ impl SyscallHashes {
             sol_get_processed_sibling_ix: murmur3_32(b"sol_get_processed_sibling_instruction"),
             sol_create_pda: murmur3_32(b"sol_create_program_address"),
             sol_try_find_pda: murmur3_32(b"sol_try_find_program_address"),
+            sol_curve_validate_point: murmur3_32(b"sol_curve_validate_point"),
             sol_set_return_data: murmur3_32(b"sol_set_return_data"),
             sol_get_return_data: murmur3_32(b"sol_get_return_data"),
             sol_get_stack_height: murmur3_32(b"sol_get_stack_height"),
@@ -207,6 +209,35 @@ fn hex_pubkey(k: &[u8; 32]) -> String {
         let _ = write!(&mut s, "{b:02x}");
     }
     s
+}
+
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    let mut i = 0;
+    while i + 3 <= input.len() {
+        let n = ((input[i] as u32) << 16) | ((input[i + 1] as u32) << 8) | (input[i + 2] as u32);
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        out.push(TABLE[(n & 63) as usize] as char);
+        i += 3;
+    }
+    let rem = input.len() - i;
+    if rem == 1 {
+        let n = (input[i] as u32) << 16;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push('=');
+        out.push('=');
+    } else if rem == 2 {
+        let n = ((input[i] as u32) << 16) | ((input[i + 1] as u32) << 8);
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        out.push('=');
+    }
+    out
 }
 
 /// System V AMD64 C trampoline called directly by JITted x86-64 code on `callSyscall`.
@@ -314,12 +345,22 @@ pub unsafe extern "C" fn syscall_trampoline(ctx_ptr: u64) -> u32 {
             return 1;
         }
         let mut total_bytes: i64 = 0;
+        let mut encoded = Vec::with_capacity(count);
         for i in 0..count {
-            let len = u64::from_le_bytes(fields_bytes[i * 16 + 8..i * 16 + 16].try_into().unwrap()) as i64;
-            total_bytes = total_bytes.saturating_add(len);
+            let ptr = u64::from_le_bytes(fields_bytes[i * 16..i * 16 + 8].try_into().unwrap());
+            let len_u64 = u64::from_le_bytes(fields_bytes[i * 16 + 8..i * 16 + 16].try_into().unwrap());
+            total_bytes = total_bytes.saturating_add(len_u64 as i64);
+            let Some(chunk) = translate_guest_slice(&ctx.regions, ptr, len_u64 as usize, false) else {
+                ctx.exit_code = ExitCode::AccessViolation as u32;
+                return 1;
+            };
+            encoded.push(base64_encode(chunk));
         }
         if !consume_cu(ctx, total_bytes) {
             return 1;
+        }
+        if !encoded.is_empty() {
+            state.logs.push(format!("Program data: {}", encoded.join(" ")));
         }
         ctx.regs[0] = 0;
         return 0;
@@ -570,6 +611,25 @@ pub unsafe extern "C" fn syscall_trampoline(ctx_ptr: u64) -> u32 {
         };
         out.copy_from_slice(&data[off..off + len]);
         ctx.regs[0] = 0;
+        return 0;
+    }
+
+    if hash == h.sol_curve_validate_point {
+        if r1 == 0 {
+            // CURVE25519_EDWARDS (Agave cost: 159 CU)
+            if !consume_cu(ctx, 159) {
+                return 1;
+            }
+            let Some(pt) = translate_guest_slice(&ctx.regions, r2, 32, false) else {
+                ctx.exit_code = ExitCode::AccessViolation as u32;
+                return 1;
+            };
+            let mut arr = [0u8; 32];
+            arr.copy_from_slice(pt);
+            ctx.regs[0] = if crate::crypto::is_on_ed25519_curve(&arr) { 0 } else { 1 };
+            return 0;
+        }
+        ctx.regs[0] = 1;
         return 0;
     }
 
