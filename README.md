@@ -1,3 +1,9 @@
+<a href="https://fullstacc.fun"><img src="https://fullstacc.fun/hero.svg" alt="FullStacc Radio — Night Shift 24/7. Listen live." width="100%"></a>
+
+▶ **[Listen live — FullStacc Radio 24/7](https://fullstacc.fun)** · [Embed the player](https://fullstacc.fun/embed) · [Stream URL](https://fullstacc.fun/stream)
+
+---
+
 # lean-svm-jit
 
 A **provably safe, zero-dependency Solana sBPF (v0..v3) → native x86-64 JIT compiler** and **drop-in `LiteSVM` / validator replacement**, formally verified in **Lean 4** (`0 sorry`, `0` custom axioms, `0` external Lean dependencies) — and **self-compiled directly from Lean 4 into a standalone, zero-dependency `-fPIC` x86-64 ELF64 shared library (`build/libleansvm_jit.so`)**.
